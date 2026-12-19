@@ -45,6 +45,23 @@ CREATE TABLE IF NOT EXISTS flight_score (
     PRIMARY KEY (icao, scored_at)
 )
 """
+FLIGHT_PREDICTIONS_SQL = """
+CREATE TABLE IF NOT EXISTS flight_predictions (
+    origin_icao TEXT NOT NULL,
+    dest_icao TEXT NOT NULL,
+    carrier TEXT NOT NULL,
+    flight_number TEXT NOT NULL,
+    scheduled_departure_utc TEXT NOT NULL,
+    scheduled_arrival_utc TEXT,
+    scored_at TEXT NOT NULL,
+    disruption_probability REAL NOT NULL,
+    cancellation_probability REAL,
+    origin_factors TEXT,
+    destination_factors TEXT,
+    schedule_source TEXT NOT NULL,
+    PRIMARY KEY (origin_icao, dest_icao, carrier, flight_number, scheduled_departure_utc, scored_at)
+)
+"""
 # Скоры по рейсам на ближайшие сутки: бот показывает ближайшие вылеты и шлёт алерты по подписке.
 # Хранится только последний расчёт (старые строки удаляются в той же транзакции).
 FLIGHT_TABLE_SQL = """
@@ -283,6 +300,27 @@ def build_details(icao: str, metar_raw: str | None, runways_json: str | None, fc
     return text[:200] or None
 
 
+def store_flight_predictions(conn: sqlite3.Connection, q: pd.DataFrame, scored_at: str,
+                             airport_factors: dict[str, str | None]) -> int:
+    """Store scores by proxy flight; repeated historical examples are averaged, not duplicated."""
+    conn.execute(FLIGHT_PREDICTIONS_SQL)
+    keys = ["origin_icao", "dest_icao", "carrier", "flight_number", "T"]
+    usable = q.dropna(subset=keys + ["p"])
+    rows = []
+    for (origin, destination, carrier, number, departure), group in usable.groupby(keys, sort=False):
+        weights = group["weight"].to_numpy(dtype=float)
+        probability = float(np.average(group["p"], weights=weights))
+        cancel = group["p_cancel"].notna()
+        cancel_probability = float(np.average(group.loc[cancel, "p_cancel"], weights=group.loc[cancel, "weight"])) if cancel.any() else None
+        arrival = group["sched_arr_utc"].dropna()
+        rows.append((str(origin), str(destination), str(carrier), str(int(number)), iso_z(departure),
+                     iso_z(arrival.iloc[0]) if not arrival.empty else None, scored_at, probability,
+                     cancel_probability, airport_factors.get(origin), airport_factors.get(destination), 'bts_typical'))
+    conn.executemany("""INSERT OR REPLACE INTO flight_predictions VALUES
+        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", rows)
+    return len(rows)
+
+
 # ---------------- основной расчёт ----------------
 
 class Scorer:
@@ -346,6 +384,16 @@ class Scorer:
                              "details": build_details(icao, last_metar.get(icao), airports.get(icao), fc_row, nas, p_cancel)})
             out = pd.DataFrame(rows)
             with conn:
+                factors = {}
+                for icao in self.icaos:
+                    fc_row = None
+                    if fc_now is not None:
+                        try:
+                            fc_row = fc_now.loc[(icao, now.floor('h') + pd.Timedelta(hours=1))]
+                        except KeyError:
+                            pass
+                    factors[icao] = build_details(icao, last_metar.get(icao), airports.get(icao), fc_row, nas, None)
+                store_flight_predictions(conn, q, scored_at, factors)
                 conn.executemany("INSERT OR REPLACE INTO flight_score (icao, scored_at, score, details) VALUES (?, ?, ?, ?)",
                                  out[["icao", "scored_at", "score", "details"]].itertuples(index=False, name=None))
             if self.flights_horizon_h > 0:
