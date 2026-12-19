@@ -1,0 +1,83 @@
+# Конфигурация сборщика. Значения можно подставлять из окружения: ${VAR} или ${VAR:-default}.
+# Переопределения через ENV: FLIGHT_CONFIG, FLIGHT_DB_PATH, FLIGHT_LOG_LEVEL, FLIGHT_AIRPORTS.
+
+# 20 крупнейших хабов США (ICAO)
+airports:
+  - KATL  # Atlanta
+  - KDFW  # Dallas/Fort Worth
+  - KDEN  # Denver
+  - KORD  # Chicago O'Hare
+  - KLAX  # Los Angeles
+  - KJFK  # New York JFK
+  - KLGA  # New York LaGuardia
+  - KEWR  # Newark
+  - KLAS  # Las Vegas
+  - KMCO  # Orlando
+  - KMIA  # Miami
+  - KFLL  # Fort Lauderdale
+  - KCLT  # Charlotte
+  - KSEA  # Seattle
+  - KPHX  # Phoenix
+  - KSFO  # San Francisco
+  - KIAH  # Houston
+  - KBOS  # Boston
+  - KMSP  # Minneapolis
+  - KDTW  # Detroit
+
+storage:
+  sqlite_path: data/flight.db   # путь относительно этого файла
+
+http:
+  user_agent: "flight-weather-collector/0.1"
+  timeout_s: 30
+  max_retries: 5
+  backoff_base_s: 2
+  backoff_max_s: 120
+  # минимальная пауза между запросами к одному хосту, секунды
+  min_interval_s:
+    aviationweather.gov: 1.0
+    nasstatus.faa.gov: 2.0
+    api.open-meteo.com: 1.0
+
+jobs:
+  airports:            # справочник: координаты, FAA/IATA-коды, ВПП (для бокового ветра)
+    enabled: true
+    interval_s: 86400
+  metar:
+    enabled: true
+    interval_s: 600     # 10 мин
+    lookback_hours: 3   # перекрытие окон: не теряем SPECI при сбоях
+  taf:
+    enabled: true
+    interval_s: 1800
+  nas_status:          # FAA: ground stop, ground delay, задержки, закрытия
+    enabled: true
+    interval_s: 300
+  open_meteo:
+    enabled: true
+    interval_s: 3600
+    past_hours: 2
+    forecast_hours: 24
+
+  # OpenSky: ключи только из ENV (OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET).
+  # У states и flights раздельные дневные лимиты кредитов (с аккаунтом по 4000).
+  opensky_states:
+    enabled: true
+    interval_s: 90             # с ключом: bbox на все аэропорты = 4 кредита, 960 снимков = 3840/сутки
+    anonymous_interval_s: 900  # без ключа лимит 400/сутки: 96 снимков
+    bbox: null                 # [lamin, lomin, lamax, lomax]; null = по аэропортам + bbox_margin_deg
+    bbox_margin_deg: 1.5
+    near_radius_km: 50         # борт «у аэропорта», если ближе
+    low_alt_m: 3000            # «низко» = заход/вылет
+    history_interval_s: 300    # история позиций у аэропортов не чаще (объём БД)
+    credit_reserve: 100        # не тратить последние кредиты; при нехватке интервал растягивается
+  opensky_flights:             # /flights/all: все рейсы мира за прошлые сутки, 12 окон × 30 кредитов
+    enabled: true
+    interval_s: 3600           # проверка, не появились ли новые незабранные окна
+    lag_hours: 4               # сутки D забираем не раньше D+1 04:00 UTC
+    backfill_days: 1           # сколько прошлых суток догружать
+    max_requests_per_run: 24
+
+logging:
+  level: INFO
+  file: logs/collector.log

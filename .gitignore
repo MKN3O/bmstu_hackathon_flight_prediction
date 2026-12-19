@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# данные и логи сборщика
+data/
+logs/
+
+# секреты
+.env
+
+# личные настройки IDE
+.idea/workspace.xml
+.idea/misc.xml
+.idea/shelf/

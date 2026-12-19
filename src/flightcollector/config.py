@@ -1,0 +1,121 @@
+"""Загрузка конфигурации из YAML с подстановкой и переопределением через ENV."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_ICAO_RE = re.compile(r"^[A-Z0-9]{4}$")
+
+
+def load_dotenv(path: Path) -> None:
+    """Минимальный загрузчик .env: KEY=VALUE, уже заданные переменные окружения не перезаписываются."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip().strip('"').strip("'")
+        if value:  # пустое значение в .env = переменная не задана
+            os.environ.setdefault(key, value)
+
+
+def _expand_env(value: Any) -> Any:
+    if isinstance(value, str):
+        return _ENV_RE.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    return value
+
+
+@dataclass
+class HttpConfig:
+    user_agent: str = "flight-weather-collector/0.1"
+    timeout_s: float = 30.0
+    max_retries: int = 5
+    backoff_base_s: float = 2.0
+    backoff_max_s: float = 120.0
+    min_interval_s: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class JobConfig:
+    enabled: bool = True
+    interval_s: float = 600.0
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Config:
+    airports: list[str]
+    sqlite_path: Path
+    http: HttpConfig = field(default_factory=HttpConfig)
+    jobs: dict[str, JobConfig] = field(default_factory=dict)
+    log_level: str = "INFO"
+    log_file: Path | None = None
+    # секреты только из окружения (.env), не из YAML
+    opensky_client_id: str | None = field(default=None, repr=False)
+    opensky_client_secret: str | None = field(default=None, repr=False)
+
+    def job(self, name: str) -> JobConfig:
+        return self.jobs.get(name) or JobConfig()
+
+
+def _resolve(base: Path, p: str | Path) -> Path:
+    p = Path(p)
+    return p if p.is_absolute() else (base / p)
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    load_dotenv(Path(".env"))
+    cfg_path = Path(path or os.environ.get("FLIGHT_CONFIG") or "config.yaml").resolve()
+    raw = _expand_env(yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {})
+    base = cfg_path.parent
+
+    airports = raw.get("airports") or []
+    if env_airports := os.environ.get("FLIGHT_AIRPORTS"):
+        airports = env_airports.split(",")
+    airports = sorted({str(a).strip().upper() for a in airports if str(a).strip()})
+    bad = [a for a in airports if not _ICAO_RE.match(a)]
+    if bad:
+        raise ValueError(f"Некорректные ICAO-коды: {bad}")
+    if not airports:
+        raise ValueError("Список аэропортов пуст")
+
+    storage = raw.get("storage") or {}
+    sqlite_path = _resolve(base, os.environ.get("FLIGHT_DB_PATH") or storage.get("sqlite_path", "data/flight.db"))
+
+    http_raw = dict(raw.get("http") or {})
+    http_raw["min_interval_s"] = {str(k): float(v) for k, v in (http_raw.get("min_interval_s") or {}).items()}
+    http = HttpConfig(**http_raw)
+
+    jobs: dict[str, JobConfig] = {}
+    for name, jc in (raw.get("jobs") or {}).items():
+        jc = dict(jc or {})
+        enabled = bool(jc.pop("enabled", True))
+        interval = float(jc.pop("interval_s", 600))
+        jobs[name] = JobConfig(enabled=enabled, interval_s=interval, options=jc)
+
+    log = raw.get("logging") or {}
+    log_file = log.get("file")
+    return Config(
+        airports=airports,
+        sqlite_path=sqlite_path,
+        http=http,
+        jobs=jobs,
+        log_level=(os.environ.get("FLIGHT_LOG_LEVEL") or log.get("level") or "INFO").upper(),
+        log_file=_resolve(base, log_file) if log_file else None,
+        opensky_client_id=os.environ.get("OPENSKY_CLIENT_ID") or None,
+        opensky_client_secret=os.environ.get("OPENSKY_CLIENT_SECRET") or None,
+    )
