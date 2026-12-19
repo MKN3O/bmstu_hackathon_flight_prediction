@@ -36,6 +36,7 @@ HOURLY_VARS = (
     "wind_gusts_10m",
     "cape",
     "freezing_level_height",
+    "lifted_index",
 )
 
 

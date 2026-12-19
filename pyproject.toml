@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+ml = ["pandas>=2.2", "pyarrow>=15", "scikit-learn>=1.5", "lightgbm>=4.3", "joblib>=1.4"]
 
 [project.scripts]
 flightcollector = "flightcollector.__main__:main"
