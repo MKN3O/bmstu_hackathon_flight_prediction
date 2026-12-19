@@ -65,6 +65,10 @@ class AlertsConfig:
     score_clear_margin: float = 0.1   # «снято», когда скор ниже порога минус этот запас (без дребезга)
     score_max_age_min: float = 120.0  # скор старше этого не учитывается
     notify_resolved: bool = True      # присылать «снято»
+    interactive: bool = True          # отвечать на команды: ближайшие рейсы, подписка на рейс
+    flight_threshold: float = 0.5     # алерт по подписке: вероятность отмены или задержки рейса не меньше порога
+    flight_clear_margin: float = 0.1  # «риск снизился», когда ниже порога минус запас
+    flights_page: int = 8             # рейсов на одной странице списка вылетов
     state_path: str = "data/bot_state.db"
 
 

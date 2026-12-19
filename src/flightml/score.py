@@ -62,6 +62,24 @@ CREATE TABLE IF NOT EXISTS flight_predictions (
     PRIMARY KEY (origin_icao, dest_icao, carrier, flight_number, scheduled_departure_utc, scored_at)
 )
 """
+# Скоры по рейсам на ближайшие сутки: бот показывает ближайшие вылеты и шлёт алерты по подписке.
+# Хранится только последний расчёт (старые строки удаляются в той же транзакции).
+FLIGHT_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS flight_score_flight (
+    scored_at     TEXT NOT NULL,     -- время расчёта, UTC
+    origin_icao   TEXT NOT NULL,
+    carrier       TEXT NOT NULL,     -- код авиакомпании IATA (DL, AA, B6...)
+    flight_number TEXT NOT NULL,
+    dest          TEXT,              -- аэропорт назначения, IATA
+    sched_dep_utc TEXT NOT NULL,     -- вылет по типичному расписанию, UTC
+    dep_local     TEXT NOT NULL,     -- он же по местному времени аэропорта вылета, 'YYYY-MM-DD HH:MM'
+    p_disrupt     REAL NOT NULL,     -- вероятность отмены или задержки вылета >= 15 мин
+    p_cancel      REAL,              -- вероятность отмены
+    weeks_seen    INTEGER NOT NULL,  -- в скольких из последних недель рейс был в расписании
+    details       TEXT,
+    PRIMARY KEY (scored_at, origin_icao, carrier, flight_number, sched_dep_utc)
+)
+"""
 FCST_COLS = ["temperature_2m", "dew_point_2m", "precipitation", "showers", "snowfall", "weather_code",
              "pressure_msl", "cloud_cover", "wind_speed_10m", "wind_gusts_10m", "cape", "lifted_index"]
 
@@ -158,6 +176,21 @@ def upcoming_flights(sched: pd.DataFrame, weeks: int, now: pd.Timestamp, horizon
     q["sched_arr_utc"] = q["T"] + pd.to_timedelta(q["crs_elapsed_min"], unit="min")
     q["_rid"] = np.arange(len(q))
     return q
+
+
+def merge_time_variants(f: pd.DataFrame, gap_min: float = 90) -> pd.DataFrame:
+    """Один рейс в разные недели мог вылетать в чуть разное время (08:15 и 08:20): такие варианты
+    (тот же аэропорт, авиакомпания и номер, разница меньше gap_min) склеиваем — оставляем самый частый,
+    недели складываем."""
+    f = f.sort_values(["origin_icao", "carrier", "flight_number", "T"]).reset_index(drop=True)
+    key = f[["origin_icao", "carrier", "flight_number"]]
+    new_flight = (key != key.shift()).any(axis=1)
+    gap = f["T"].diff().dt.total_seconds().fillna(0) / 60 > gap_min
+    f["_cl"] = (new_flight | gap).cumsum()
+    total = f.groupby("_cl")["n"].transform("sum")
+    best = f.sort_values(["_cl", "n", "T"], ascending=[True, False, True]).drop_duplicates("_cl")
+    best = best.assign(n=total.loc[best.index]).drop(columns="_cl")
+    return best.sort_values("T").reset_index(drop=True)
 
 
 # ---------------- живые данные сборщика ----------------
@@ -292,8 +325,10 @@ def store_flight_predictions(conn: sqlite3.Connection, q: pd.DataFrame, scored_a
 
 class Scorer:
     def __init__(self, db_path: Path, icaos: list[str] | None = None, horizon_h: float = 6.0, schedule_weeks: int = 4,
-                 model: str = "disrupt_live", cancel_model: str = "cancel_live"):
+                 model: str = "disrupt_live", cancel_model: str = "cancel_live", flights_horizon_h: float = 24.0):
         self.db_path = db_path
+        self.flights_horizon_h = flights_horizon_h
+        self.last_flights = 0
         self.icaos = icaos or config_airports()
         self.horizon_h = horizon_h
         self.ref = airport_reference()
@@ -312,12 +347,13 @@ class Scorer:
         conn = sqlite3.connect(self.db_path)
         try:
             conn.execute(TABLE_SQL)
+            conn.execute(FLIGHT_TABLE_SQL)
             q = upcoming_flights(self.schedule, self.weeks, now, self.horizon_h, self.tz)
             if q.empty:
                 log.warning("Нет рейсов в ближайшие %.0f ч ни в одном аэропорту", self.horizon_h)
                 return pd.DataFrame()
             metar = live_metar_features(conn, self.icaos, now)
-            fc = live_forecast_features(conn, self.icaos, now, self.horizon_h)
+            fc = live_forecast_features(conn, self.icaos, now, max(self.horizon_h, self.flights_horizon_h))
             X = assemble_features(q, metar, fc, self.icaos, self.tz, flights=None)
             q["p"] = self.model.predict(X)
             q["p_cancel"] = self.cancel_model.predict(X) if self.cancel_model else np.nan
@@ -360,12 +396,60 @@ class Scorer:
                 store_flight_predictions(conn, q, scored_at, factors)
                 conn.executemany("INSERT OR REPLACE INTO flight_score (icao, scored_at, score, details) VALUES (?, ?, ?, ?)",
                                  out[["icao", "scored_at", "score", "details"]].itertuples(index=False, name=None))
+            if self.flights_horizon_h > 0:
+                self.last_flights = self._score_flights(conn, now, metar, fc, fc_now, nas, airports, last_metar)
             missing = set(self.icaos) - set(out["icao"])
             if missing:
                 log.info("Без рейсов в ближайшие %.0f ч (скор не записан): %s", self.horizon_h, sorted(missing))
             return out
         finally:
             conn.close()
+
+
+    def _score_flights(self, conn, now, metar, fc, fc_now, nas, airports, last_metar) -> int:
+        """Скоры по каждому рейсу на flights_horizon_h часов вперёд -> flight_score_flight."""
+        q = upcoming_flights(self.schedule, self.weeks, now, self.flights_horizon_h, self.tz)
+        if q.empty:
+            return 0
+        X = assemble_features(q, metar, fc, self.icaos, self.tz, flights=None)
+        q["p"] = self.model.predict(X)
+        q["p_cancel"] = self.cancel_model.predict(X) if self.cancel_model else np.nan
+        f = (q.astype({"flight_number": "Int64"}).astype({"flight_number": str, "carrier": str})
+             .groupby(["origin_icao", "carrier", "flight_number", "T"], as_index=False)
+             .agg(dest=("dest", "first"), p=("p", "mean"), p_cancel=("p_cancel", "mean"), n=("p", "size")))
+        f = merge_time_variants(f)
+        f = f[f["n"] >= min(2, self.weeks)]  # разовые рейсы из истории не показываем
+        if f.empty:
+            return 0
+        f["dep_local"] = ""
+        for icao, idx in f.groupby("origin_icao").indices.items():
+            f.iloc[idx, f.columns.get_loc("dep_local")] = (
+                f["T"].iloc[idx].dt.tz_convert(self.tz[icao]).dt.strftime("%Y-%m-%d %H:%M").to_numpy())
+
+        # пояснения: текущая погода и FAA — только для вылетов в ближайшие 3 ч, прогноз — на час вылета
+        no_nas = nas.iloc[0:0]
+        f["hour"] = f["T"].dt.floor("h")
+        f["near"] = f["T"] <= now + pd.Timedelta(hours=3)
+        details = {}
+        for (icao, hour, near), _ in f.groupby(["origin_icao", "hour", "near"]):
+            fc_row = None
+            if fc_now is not None:
+                try:
+                    fc_row = fc_now.loc[(icao, hour + pd.Timedelta(hours=1))]
+                except KeyError:
+                    pass
+            details[(icao, hour, near)] = build_details(
+                icao, last_metar.get(icao) if near else None, airports.get(icao), fc_row, nas if near else no_nas, None)
+        f["details"] = [details[k] for k in zip(f["origin_icao"], f["hour"], f["near"])]
+
+        scored_at = iso_z(now)
+        rows = [(scored_at, r.origin_icao, r.carrier, r.flight_number, r.dest, iso_z(r.T), r.dep_local,
+                 round(float(r.p), 4), None if pd.isna(r.p_cancel) else round(float(r.p_cancel), 4), int(r.n), r.details)
+                for r in f.itertuples()]
+        with conn:
+            conn.execute("DELETE FROM flight_score_flight")
+            conn.executemany("INSERT OR REPLACE INTO flight_score_flight VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        return len(rows)
 
 
 def main(argv: list[str] | None = None) -> int:

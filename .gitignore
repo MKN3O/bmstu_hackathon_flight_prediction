@@ -18,8 +18,6 @@ logs/
 .idea/misc.xml
 .idea/shelf/
 
-# артефакты моделей
-models/
 # Local credential files supplied without a leading dot
 env
 env (*)
