@@ -281,9 +281,12 @@ class Collector:
             except TimeoutError:
                 pass
 
-    async def run_forever(self, stop: asyncio.Event | None = None) -> None:
+    async def run_forever(self, stop: asyncio.Event | None = None, names: list[str] | None = None) -> None:
         stop = stop or asyncio.Event()
-        names = self.enabled_jobs()
+        names = list(dict.fromkeys(names or self.enabled_jobs()))
+        unknown = set(names) - set(self.jobs)
+        if unknown:
+            raise ValueError(f"Unknown jobs: {sorted(unknown)}")
         log.info("Старт сборщика: аэропортов %d, задачи %s", len(self.cfg.airports), names)
         airports_done = False
         if "airports" in names or not self.db.airports():

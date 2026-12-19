@@ -264,6 +264,19 @@ CREATE TABLE IF NOT EXISTS opensky_flight_window (
 );
 
 -- Журнал запусков задач
+CREATE TABLE IF NOT EXISTS flight_score (
+    icao TEXT NOT NULL,
+    scored_at TEXT NOT NULL CHECK (
+        length(scored_at) = 20 AND
+        scored_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z' AND
+        strftime('%Y-%m-%dT%H:%M:%SZ', scored_at, '+0 seconds') IS NOT NULL AND
+        strftime('%Y-%m-%dT%H:%M:%SZ', scored_at, '+0 seconds') = scored_at
+    ),
+    score REAL NOT NULL CHECK (typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 1),
+    details TEXT,
+    PRIMARY KEY (icao, scored_at)
+);
+
 CREATE TABLE IF NOT EXISTS fetch_log (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     job           TEXT NOT NULL,
@@ -279,7 +292,7 @@ TABLES = (
     "airports", "metar", "taf", "taf_period", "nas_snapshot", "nas_event", "openmeteo_hourly",
     "opensky_snapshot", "opensky_state_latest", "opensky_state", "opensky_airport_load",
     "opensky_movement", "opensky_flight", "opensky_flight_window",
-    "fetch_log",
+    "fetch_log", "flight_score",
 )
 
 

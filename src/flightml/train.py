@@ -186,7 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     models_dir.mkdir(parents=True, exist_ok=True)
     model.save_model(str(models_dir / f"{name}.txt"), num_iteration=model.best_iteration)
     joblib.dump({"calibrator": iso, "features": features, "categories": categories, "target": args.target,
-                 "variant": args.variant}, models_dir / f"{name}_meta.joblib")
+                 "variant": args.variant,
+                 "airports": sorted(train["origin_icao"].dropna().astype(str).unique())}, models_dir / f"{name}_meta.joblib")
     (models_dir / f"{name}_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     log.info("[%s] тест (калиброванные вероятности), доля положительных %.3f:", name,

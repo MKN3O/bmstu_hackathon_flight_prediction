@@ -34,7 +34,7 @@ async def _run(cfg: Config, mode: str, jobs: list[str] | None) -> int:
             collector = Collector(cfg, storage, http)
             if mode == "once":
                 return 0 if await collector.run_once(jobs) else 1
-            await collector.run_forever()
+            await collector.run_forever(names=jobs)
             return 0
     finally:
         storage.close()
@@ -44,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="flightcollector", description="Сборщик погоды и статусов аэропортов")
     parser.add_argument("-c", "--config", help="путь к config.yaml (по умолчанию $FLIGHT_CONFIG или ./config.yaml)")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("run", help="собирать по расписанию до Ctrl+C")
+    p_run = sub.add_parser("run", help="собирать по расписанию до Ctrl+C")
+    p_run.add_argument("jobs", nargs="*", help="jobs to run; default: enabled jobs from config")
     p_once = sub.add_parser("once", help="один проход всех (или указанных) задач")
     p_once.add_argument("jobs", nargs="*", help="airports metar taf nas_status open_meteo")
     sub.add_parser("stats", help="число строк в таблицах и последние запуски")
