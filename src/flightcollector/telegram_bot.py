@@ -181,35 +181,81 @@ class TelegramSender:
 
 
 def run(cfg: Config, once: bool = False, dry_run: bool = False) -> int:
+    """Цикл бота. Раз в check_interval_s — алерты по аэропортам (получатели из TELEGRAM_CHAT_ID) и по подпискам
+    на рейсы. В промежутках — длинный опрос getUpdates: команды пассажиров (ближайшие рейсы, подписка)."""
+    from .telegram_flights import COMMANDS, SUB_SCHEMA, FlightBot, TelegramApi, check_subscriptions
+    from .telegram_flights import TelegramError as ApiError
+
+    api = None
     if dry_run:
         def send(text: str) -> None:
             print(text + "\n" + "-" * 40)
+
+        def send_to(chat_id: str, text: str) -> None:
+            print(f"[{chat_id}] {text}\n" + "-" * 40)
     else:
         if not cfg.telegram_bot_token or not cfg.telegram_chat_ids:
             log.error("Нужны TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID в .env")
             return 2
         send = TelegramSender(cfg.telegram_bot_token, cfg.telegram_chat_ids)
+        api = TelegramApi(cfg.telegram_bot_token)
+        send_to = api.send
 
     state = open_state(cfg.bot_state_path)
+    state.executescript(SUB_SCHEMA)
+    bot = FlightBot(cfg.sqlite_path, state, cfg.airports, cfg.alerts, api, open_readonly) if api else None
+    interactive = bool(bot) and cfg.alerts.interactive and not once
+    if interactive:
+        try:
+            api.call("setMyCommands", commands=COMMANDS)
+        except ApiError as e:
+            log.warning("Не удалось задать меню команд: %s", e)
+    row = state.execute("SELECT v FROM meta WHERE k = 'tg_offset'").fetchone()
+    offset = int(row["v"]) if row else None
+    next_sync = 0.0
     try:
         while True:
-            try:
-                db = open_readonly(cfg.sqlite_path)
+            if time.monotonic() >= next_sync:
+                next_sync = time.monotonic() + cfg.alerts.check_interval_s
                 try:
-                    new, gone = sync(db, state, cfg.airports, cfg.alerts, utcnow(), send)
-                finally:
-                    db.close()
-                log.info("Цикл завершён: новых %d, снятых %d", new, gone)
-            except (OSError, TelegramError) as e:
-                log.error("Цикл не удался: %s", e)
+                    db = open_readonly(cfg.sqlite_path)
+                    try:
+                        now = utcnow()
+                        new, gone = sync(db, state, cfg.airports, cfg.alerts, now, send)
+                        flights = check_subscriptions(db, state, cfg.alerts, now, send_to) if (bot or dry_run) else 0
+                    finally:
+                        db.close()
+                    log.info("Цикл завершён: новых %d, снятых %d, сообщений по подпискам %d", new, gone, flights)
+                except (OSError, TelegramError, ApiError) as e:
+                    log.error("Цикл не удался: %s", e)
+                    if once:
+                        return 1
+                except Exception:
+                    log.exception("Неожиданная ошибка в цикле")
+                    if once:
+                        return 1
                 if once:
-                    return 1
-            except Exception:
-                log.exception("Неожиданная ошибка в цикле")
-                if once:
-                    return 1
-            if once:
-                return 0
-            time.sleep(cfg.alerts.check_interval_s)
+                    return 0
+            wait = max(1, int(next_sync - time.monotonic()))
+            if not interactive:
+                time.sleep(wait)
+                continue
+            try:
+                updates = api.updates(offset, timeout=min(wait, 25))
+            except ApiError as e:
+                log.error("getUpdates: %s", e)
+                time.sleep(5)
+                continue
+            for u in updates:
+                offset = u["update_id"] + 1
+                try:
+                    bot.handle(u, utcnow())
+                except ApiError as e:
+                    log.error("Ответ пользователю не отправлен: %s", e)
+                except Exception:
+                    log.exception("Ошибка при обработке сообщения")
+            if updates:
+                with state:
+                    state.execute("INSERT OR REPLACE INTO meta VALUES ('tg_offset', ?)", (str(offset),))
     finally:
         state.close()

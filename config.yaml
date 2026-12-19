@@ -88,6 +88,7 @@ jobs:
     schedule_weeks: 4          # типичное расписание: последние N недель истории BTS
     model: disrupt_live
     cancel_model: cancel_live  # для «вероятность отмены ~X%» в details
+    flights_horizon_h: 24      # скоры по рейсам на сутки вперёд (таблица flight_score_flight); 0 — выключить
 
 # Telegram-бот (токен и chat id только из .env: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
 alerts:
@@ -96,6 +97,10 @@ alerts:
   score_clear_margin: 0.1    # «снято», когда скор ниже порога минус этот запас
   score_max_age_min: 120     # скор старше этого не учитывается
   notify_resolved: true      # присылать «снято»
+  interactive: true          # команды для пассажира: ближайшие рейсы (/flights), подписка на рейс (/sub DL1234)
+  flight_threshold: 0.5      # алерт по подписке: вероятность отмены или задержки рейса от этого значения
+  flight_clear_margin: 0.1   # «риск снизился», когда ниже порога минус этот запас
+  flights_page: 8            # рейсов на странице списка вылетов
   state_path: data/bot_state.db
 
 logging:

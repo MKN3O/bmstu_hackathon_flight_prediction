@@ -223,12 +223,13 @@ class Collector:
             self._scorer = await asyncio.to_thread(
                 Scorer, self.cfg.sqlite_path, self.cfg.airports,
                 float(opts.get("horizon_h", 6)), int(opts.get("schedule_weeks", 4)), model,
-                opts.get("cancel_model", "cancel_live"),
+                opts.get("cancel_model", "cancel_live"), float(opts.get("flights_horizon_h", 24)),
             )
         out = await asyncio.to_thread(self._scorer.score)
         if len(out):
             top = out.sort_values("score", ascending=False).head(3)
             log.info("flight_score: %s", ", ".join(f"{r.icao} {r.score:.2f}" for r in top.itertuples()))
+            log.info("flight_score_flight: скоры по %d рейсам", self._scorer.last_flights)
         return len(out)
 
     # ---------- запуск ----------
