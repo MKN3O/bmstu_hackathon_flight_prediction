@@ -17,3 +17,6 @@ logs/
 .idea/workspace.xml
 .idea/misc.xml
 .idea/shelf/
+
+# артефакты моделей
+models/

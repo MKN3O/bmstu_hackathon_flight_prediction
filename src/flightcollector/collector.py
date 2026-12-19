@@ -32,7 +32,9 @@ class Collector:
             "open_meteo": self.job_open_meteo,
             "opensky_states": self.job_opensky_states,
             "opensky_flights": self.job_opensky_flights,
+            "flight_score": self.job_flight_score,
         }
+        self._scorer = None  # flightml.score.Scorer, создаётся при первом запуске (тяжёлые зависимости)
         self.opensky = opensky.OpenSkyClient(http, cfg.opensky_client_id, cfg.opensky_client_secret)
         self.movements = opensky.MovementDetector()
         self._movements_seeded = False
@@ -206,6 +208,28 @@ class Collector:
             log.info("opensky_flights: забрано окон %d из %d, кредитов осталось %s",
                      min(len(todo), max_requests), len(todo), self.opensky.remaining.get("flights"))
         return n
+
+    async def job_flight_score(self) -> int:
+        """Скоры риска по аэропортам для Telegram-бота (таблица flight_score). Нужны обученные модели."""
+        opts = self.cfg.job("flight_score").options
+        if self._scorer is None:
+            try:
+                from flightml.score import Scorer, models_available
+            except ImportError as exc:
+                raise RuntimeError("для flight_score нужны ML-зависимости: pip install -e .[ml]") from exc
+            model = opts.get("model", "disrupt_live")
+            if not models_available(model):
+                raise RuntimeError(f"нет модели models/{model}.txt: обучите её (python -m flightml.train)")
+            self._scorer = await asyncio.to_thread(
+                Scorer, self.cfg.sqlite_path, self.cfg.airports,
+                float(opts.get("horizon_h", 6)), int(opts.get("schedule_weeks", 4)), model,
+                opts.get("cancel_model", "cancel_live"),
+            )
+        out = await asyncio.to_thread(self._scorer.score)
+        if len(out):
+            top = out.sort_values("score", ascending=False).head(3)
+            log.info("flight_score: %s", ", ".join(f"{r.icao} {r.score:.2f}" for r in top.itertuples()))
+        return len(out)
 
     # ---------- запуск ----------
 

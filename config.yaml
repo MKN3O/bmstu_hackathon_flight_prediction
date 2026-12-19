@@ -57,7 +57,7 @@ jobs:
     enabled: true
     interval_s: 3600
     past_hours: 2
-    forecast_hours: 24
+    forecast_hours: 48    # >= 48: модель учится на прогнозе «за сутки» (Open-Meteo previous_day1)
 
   # OpenSky: ключи только из ENV (OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET).
   # У states и flights раздельные дневные лимиты кредитов (с аккаунтом по 4000).
@@ -77,6 +77,17 @@ jobs:
     lag_hours: 4               # сутки D забираем не раньше D+1 04:00 UTC
     backfill_days: 1           # сколько прошлых суток догружать
     max_requests_per_run: 24
+
+  # Скоры -> таблица flight_score (icao, scored_at, score, details), её читает Telegram-бот (python -m flightcollector bot).
+  # score = средняя вероятность отмены или задержки вылета >= 15 мин по рейсам ближайших horizon_h часов.
+  # Нужны ML-зависимости (pip install -e .[ml]) и обученные модели (python -m flightml.train).
+  flight_score:
+    enabled: true
+    interval_s: 600
+    horizon_h: 6
+    schedule_weeks: 4          # типичное расписание: последние N недель истории BTS
+    model: disrupt_live
+    cancel_model: cancel_live  # для «вероятность отмены ~X%» в details
 
 # Telegram-бот (токен и chat id только из .env: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
 alerts:

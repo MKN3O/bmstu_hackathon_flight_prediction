@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS openmeteo_hourly (
     wind_gusts_10m        REAL,
     cape                  REAL,
     freezing_level_height REAL,
+    lifted_index          REAL,
     PRIMARY KEY (icao, valid_time, fetch_slot)
 );
 
@@ -289,6 +290,18 @@ class Storage:
         self.conn = sqlite3.connect(str(path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    # колонки, добавленные после первого релиза: (таблица, колонка, тип)
+    _ADDED_COLUMNS = (("openmeteo_hourly", "lifted_index", "REAL"),)
+
+    def _migrate(self) -> None:
+        """Добавляет недостающие колонки в базу, созданную старой версией схемы."""
+        for table, col, typ in self._ADDED_COLUMNS:
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if col not in have:
+                with self.conn:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
 
     def close(self) -> None:
         self.conn.close()
