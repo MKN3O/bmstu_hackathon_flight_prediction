@@ -1,4 +1,4 @@
-"""CLI: python -m flightcollector {run|once|stats}."""
+"""CLI: python -m flightcollector {run|once|stats|bot}."""
 
 from __future__ import annotations
 
@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     p_once = sub.add_parser("once", help="один проход всех (или указанных) задач")
     p_once.add_argument("jobs", nargs="*", help="airports metar taf nas_status open_meteo")
     sub.add_parser("stats", help="число строк в таблицах и последние запуски")
+    p_bot = sub.add_parser("bot", help="Telegram-бот: читает flight_score и шлёт алерты")
+    p_bot.add_argument("--once", action="store_true", help="один цикл и выход")
+    p_bot.add_argument("--dry-run", action="store_true", help="печатать алерты в консоль, не отправлять в Telegram")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -66,6 +69,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {r['job']:<12} последний {r['last']}  успешно {r['ok']}  ошибок {r['failed']}  строк {r['rows']}")
         storage.close()
         return 0
+
+    if args.cmd == "bot":
+        from .telegram_bot import run as run_bot
+
+        try:
+            return run_bot(cfg, once=args.once, dry_run=args.dry_run)
+        except KeyboardInterrupt:
+            logging.getLogger(__name__).info("Бот остановлен пользователем")
+            return 0
 
     try:
         return asyncio.run(_run(cfg, args.cmd, getattr(args, "jobs", None) or None))
