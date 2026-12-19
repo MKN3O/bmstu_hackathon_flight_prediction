@@ -1,0 +1,116 @@
+{
+  "target": "disrupt",
+  "variant": "live",
+  "rows": {
+    "train": 612365,
+    "valid": 204769,
+    "test": 282008
+  },
+  "models": {
+    "base_rate": {
+      "test": {
+        "pr_auc": 0.30787768376209995,
+        "roc_auc": 0.553707320984405,
+        "brier": 0.1966506598507977,
+        "logloss": 0.5834261076857717,
+        "base_rate": 0.2686993874012621,
+        "precision_top1pct": 0.36064380459398254,
+        "recall_top1pct": 0.013423020951449871
+      }
+    },
+    "logreg": {
+      "valid": {
+        "pr_auc": 0.3654267824509132,
+        "roc_auc": 0.637184466513299,
+        "brier": 0.17377094151552278,
+        "logloss": 0.5301128506814435,
+        "base_rate": 0.23715986310948753,
+        "precision_top1pct": 0.7183831608165153,
+        "recall_top1pct": 0.030296823009848595
+      },
+      "test": {
+        "pr_auc": 0.4108133824434466,
+        "roc_auc": 0.6598201867494032,
+        "brier": 0.18429239921656454,
+        "logloss": 0.5512645350785924,
+        "base_rate": 0.2686993874012621,
+        "precision_top1pct": 0.6404594354121168,
+        "recall_top1pct": 0.023835720494389534
+      }
+    },
+    "lightgbm": {
+      "best_iteration": 474,
+      "valid": {
+        "pr_auc": 0.4316620643191653,
+        "roc_auc": 0.6952050611464138,
+        "brier": 0.1662591267259499,
+        "logloss": 0.509283394827406,
+        "base_rate": 0.23715986310948753,
+        "precision_top1pct": 0.7929438982070561,
+        "recall_top1pct": 0.03343551605939865
+      },
+      "test_raw": {
+        "pr_auc": 0.48597417977126667,
+        "roc_auc": 0.7112530239788302,
+        "brier": 0.1746651567776112,
+        "logloss": 0.5275564160594043,
+        "base_rate": 0.2686993874012621,
+        "precision_top1pct": 0.8046827611306563,
+        "recall_top1pct": 0.029951186850667
+      },
+      "test": {
+        "pr_auc": 0.480818051913075,
+        "roc_auc": 0.7111853064009738,
+        "brier": 0.17433456233970104,
+        "logloss": 0.526287216863628,
+        "base_rate": 0.2686993874012621,
+        "precision_top1pct": 0.8042546307530535,
+        "recall_top1pct": 0.02993161976337433
+      }
+    }
+  },
+  "lightgbm_by_horizon": {
+    "2": 0.4890414877270771,
+    "6": 0.4826847546030391,
+    "12": 0.4782002276432022,
+    "24": 0.4732067662758191
+  },
+  "test_cancel_codes": {
+    "B": 20435,
+    "A": 10725,
+    "C": 7449,
+    "D": 2
+  },
+  "top_features_gain": {
+    "dep_local_hour": 0.2224,
+    "dest": 0.1578,
+    "carrier": 0.0757,
+    "doy_cos": 0.0754,
+    "origin": 0.0746,
+    "of_li_min_w": 0.0668,
+    "doy_sin": 0.0489,
+    "of_wcode_max_w": 0.0255,
+    "dow": 0.0251,
+    "of_gust_max_w": 0.0192,
+    "of_precip_sum_w": 0.0151,
+    "of_cape_max_w": 0.0112,
+    "of_temperature_2m": 0.0111,
+    "of_pressure_msl": 0.0091,
+    "o_wx_ts_frac_6h": 0.0077,
+    "o_vis_min_6h": 0.0064,
+    "df_wcode_max_w": 0.0059,
+    "of_dew_point_2m": 0.0059,
+    "of_wind_speed_10m": 0.0054,
+    "month": 0.0051,
+    "df_gust_max_w": 0.0047,
+    "o_ceil_min_6h": 0.0045,
+    "o_gust_max_6h": 0.0044,
+    "of_weather_code": 0.0044,
+    "o_temp_c": 0.0044,
+    "o_dewp_c": 0.0043,
+    "o_altim_hpa": 0.0043,
+    "df_li_min_w": 0.0041,
+    "o_lowest_cloud_ft": 0.0041,
+    "of_lifted_index": 0.0037
+  }
+}
