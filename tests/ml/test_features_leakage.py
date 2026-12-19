@@ -134,3 +134,15 @@ def test_metar_join_uses_last_obs_before_t0():
     t0 = pd.Timestamp("2025-01-10 12:50", tz=UTC)  # сводка 12:51 ещё не вышла
     j = join_metar(pd.DataFrame({"_rid": [0], "t0": [t0], "origin_icao": ["KJFK"]}), feats, "origin_icao", "o_")
     assert j.iloc[0]["o_age_min"] == pytest.approx(59.0)
+
+
+def test_joins_accept_pandas_string_dtype():
+    """Из Parquet коды аэропортов приходят строковым типом pandas, а в выборке — object: join не должен падать."""
+    from flightml.features import join_forecast, join_metar
+    raw = _metar_raw().astype({"icao": "string"})
+    feats = pd.concat([metar_history_features(g) for _, g in parse_metars(raw).groupby("icao")])
+    fc = forecast_window_features(_forecast().astype({"icao": "string"}))
+    q = pd.DataFrame({"_rid": [0], "t0": [pd.Timestamp("2025-01-10 13:00", tz=UTC)],
+                      "T": [pd.Timestamp("2025-01-10 15:00", tz=UTC)], "origin_icao": ["KJFK"]})
+    assert join_metar(q, feats, "origin_icao", "o_").iloc[0]["o_wspd_kt"] == 10
+    assert join_forecast(q, fc, "origin_icao", "T", "of_").iloc[0]["of_wind_gusts_10m"] == 18.0

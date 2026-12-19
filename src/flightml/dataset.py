@@ -6,6 +6,7 @@ import argparse
 import glob
 import logging
 import sys
+from pathlib import Path
 
 import pandas as pd
 
@@ -54,10 +55,19 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="flightml.dataset")
     p.add_argument("--neg-frac", type=float, default=0.1, help="доля неотменённых рейсов в выборке")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--airports", help="ICAO через запятую; по умолчанию из config.yaml, у которых скачаны прогнозы")
     args = p.parse_args(argv)
     logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)-7s %(message)s")
 
-    icaos = config_airports()
+    if args.airports:
+        icaos = sorted(a.strip().upper() for a in args.airports.split(","))
+    else:
+        have = {Path(f).name.split("_")[0] for f in glob.glob(str(HISTORY / "openmeteo_prev" / "*.parquet"))}
+        icaos = [i for i in config_airports() if i in have]
+        skipped = sorted(set(config_airports()) - set(icaos))
+        if skipped:
+            log.warning("Нет прогнозов Open-Meteo, аэропорты пропущены: %s", skipped)
+    log.info("Аэропорты (%d): %s", len(icaos), icaos)
     ref = airport_reference()
     tz_by_icao = {v.icao: v.tz for v in ref.values() if v.icao in icaos}
     flights = load_flights(ref)
