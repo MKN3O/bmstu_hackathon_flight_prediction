@@ -78,6 +78,15 @@ jobs:
     backfill_days: 1           # сколько прошлых суток догружать
     max_requests_per_run: 24
 
+# Telegram-бот (токен и chat id только из .env: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+alerts:
+  check_interval_s: 60       # как часто бот смотрит таблицу flight_score
+  score_threshold: 0.7       # алерт от этого значения скора (0..1)
+  score_clear_margin: 0.1    # «снято», когда скор ниже порога минус этот запас
+  score_max_age_min: 120     # скор старше этого не учитывается
+  notify_resolved: true      # присылать «снято»
+  state_path: data/bot_state.db
+
 logging:
   level: INFO
   file: logs/collector.log

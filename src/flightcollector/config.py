@@ -57,6 +57,18 @@ class JobConfig:
 
 
 @dataclass
+class AlertsConfig:
+    """Настройки Telegram-бота (раздел `alerts` в config.yaml)."""
+
+    check_interval_s: float = 60.0    # как часто бот смотрит таблицу flight_score
+    score_threshold: float = 0.7      # алерт, когда скор не меньше порога
+    score_clear_margin: float = 0.1   # «снято», когда скор ниже порога минус этот запас (без дребезга)
+    score_max_age_min: float = 120.0  # скор старше этого не учитывается
+    notify_resolved: bool = True      # присылать «снято»
+    state_path: str = "data/bot_state.db"
+
+
+@dataclass
 class Config:
     airports: list[str]
     sqlite_path: Path
@@ -67,6 +79,10 @@ class Config:
     # секреты только из окружения (.env), не из YAML
     opensky_client_id: str | None = field(default=None, repr=False)
     opensky_client_secret: str | None = field(default=None, repr=False)
+    alerts: AlertsConfig = field(default_factory=AlertsConfig)
+    telegram_bot_token: str | None = field(default=None, repr=False)
+    telegram_chat_ids: list[str] = field(default_factory=list)
+    bot_state_path: Path = Path("data/bot_state.db")
 
     def job(self, name: str) -> JobConfig:
         return self.jobs.get(name) or JobConfig()
@@ -107,6 +123,9 @@ def load_config(path: str | Path | None = None) -> Config:
         interval = float(jc.pop("interval_s", 600))
         jobs[name] = JobConfig(enabled=enabled, interval_s=interval, options=jc)
 
+    alerts = AlertsConfig(**(raw.get("alerts") or {}))
+    chat_ids = [c.strip() for c in (os.environ.get("TELEGRAM_CHAT_ID") or "").split(",") if c.strip()]
+
     log = raw.get("logging") or {}
     log_file = log.get("file")
     return Config(
@@ -118,4 +137,8 @@ def load_config(path: str | Path | None = None) -> Config:
         log_file=_resolve(base, log_file) if log_file else None,
         opensky_client_id=os.environ.get("OPENSKY_CLIENT_ID") or None,
         opensky_client_secret=os.environ.get("OPENSKY_CLIENT_SECRET") or None,
+        alerts=alerts,
+        telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
+        telegram_chat_ids=chat_ids,
+        bot_state_path=_resolve(base, alerts.state_path),
     )
