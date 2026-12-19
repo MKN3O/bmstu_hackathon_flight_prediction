@@ -62,6 +62,7 @@ class LoadedModel:
         self.calibrator = meta["calibrator"]
         self.features: list[str] = meta["features"]
         self.categories: dict[str, list] = meta["categories"]
+        self.airports: list[str] | None = meta.get("airports")
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         X = X.reindex(columns=self.features).copy()
@@ -258,8 +259,13 @@ class Scorer:
         self.icaos = icaos or config_airports()
         self.horizon_h = horizon_h
         self.ref = airport_reference()
-        self.tz = {v.icao: v.tz for v in self.ref.values() if v.icao in self.icaos}
         self.model = LoadedModel(model)
+        if self.model.airports:
+            skipped = sorted(set(self.icaos) - set(self.model.airports))
+            if skipped:
+                log.warning("Модель не обучалась на %s: скоры для них не считаются", skipped)
+            self.icaos = [i for i in self.icaos if i in self.model.airports]
+        self.tz = {v.icao: v.tz for v in self.ref.values() if v.icao in self.icaos}
         self.cancel_model = LoadedModel(cancel_model) if models_available(cancel_model) else None
         self.schedule, self.weeks = load_proxy_schedule(self.icaos, self.ref, schedule_weeks)
 

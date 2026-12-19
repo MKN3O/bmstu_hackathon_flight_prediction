@@ -90,10 +90,11 @@ def join_metar(queries: pd.DataFrame, metar_feats: pd.DataFrame, airport_col: st
                max_age: pd.Timedelta = pd.Timedelta(hours=3)) -> pd.DataFrame:
     """Для каждой строки берёт последнюю сводку аэропорта airport_col с obs_time <= t0."""
     q = queries[["_rid", "t0", airport_col]].rename(columns={airport_col: "icao"})
-    q = q.assign(t0=_ts(q["t0"])).sort_values("t0")
+    q = q.assign(t0=_ts(q["t0"]), icao=q["icao"].astype(object)).sort_values("t0")
     if metar_feats.empty:
         return pd.DataFrame({"_rid": queries["_rid"].to_numpy()})
-    f = metar_feats.assign(obs_time=_ts(metar_feats["obs_time"])).sort_values("obs_time")
+    # ключи by= должны быть одного типа: из Parquet приходит строковый тип pandas, из выборки — object
+    f = metar_feats.assign(obs_time=_ts(metar_feats["obs_time"]), icao=metar_feats["icao"].astype(object)).sort_values("obs_time")
     j = pd.merge_asof(q, f, left_on="t0", right_on="obs_time", by="icao", direction="backward", tolerance=max_age)
     j["age_min"] = (j["t0"] - j["obs_time"]).dt.total_seconds() / 60
     cols = [c for c in j.columns if c not in ("_rid", "t0", "icao", "obs_time")]
@@ -128,7 +129,9 @@ def join_forecast(queries: pd.DataFrame, fc_feats: pd.DataFrame, airport_col: st
     q["valid_time"] = _ts(q[time_col]).dt.floor("h")
     if fc_feats.empty:
         return pd.DataFrame({"_rid": queries["_rid"].to_numpy()})
-    j = q.merge(fc_feats.assign(valid_time=_ts(fc_feats["valid_time"])), on=["icao", "valid_time"], how="left")
+    q["icao"] = q["icao"].astype(object)
+    j = q.merge(fc_feats.assign(valid_time=_ts(fc_feats["valid_time"]), icao=fc_feats["icao"].astype(object)),
+                on=["icao", "valid_time"], how="left")
     cols = [c for c in fc_feats.columns if c not in ("icao", "valid_time")]
     return j[["_rid"] + cols].rename(columns={c: f"{prefix}{c}" for c in cols})
 
